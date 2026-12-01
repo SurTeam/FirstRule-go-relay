@@ -204,6 +204,12 @@ class H(BaseHTTPRequestHandler):
                 state["thinking"] = b.get("thinking", "")
             if b.get("action") == "principle":
                 state["mode"] = b["mode"]
+            if b.get("action") == "settings":
+                if len(b) == 1:
+                    return self.send_json(200, {"parallel": 2, "compactionThreshold": 0.8,
+                                                "decisionModels": ["Fast", "Careful review"], **state["preferences"]})
+                state["preferences"].update({k: b[k] for k in ("reviewModel", "decisionModel") if k in b})
+                return self.send_json(200, {"ok": True, **b})
             return self.send_json(200, {"ok": True})
         if p == "/v1/messages" and b.get("text") == "plain reply":
             def plain():
@@ -229,7 +235,8 @@ def check(name, ok, detail=""):
 
 
 def run(page, base, label, mobile, shots):
-    state.update(primary="", model="demo-pro", thinking="", mode="lite", attached=True, extra_agents=[], closed="")
+    state.update(primary="", model="demo-pro", thinking="", mode="lite", attached=True, extra_agents=[], closed="",
+                 preferences={"reviewModel": "", "decisionModel": ""})
     print(f"[{label}]")
     page.goto(base + "/web/")
     # First visit: settings page opens instead of a top-bar token row.
@@ -268,6 +275,45 @@ def run(page, base, label, mobile, shots):
     page.click("#picker button[data-value=full]")
     page.wait_for_function("document.getElementById('chipModeV').textContent === 'full'", timeout=3000)
     check("flow mode change posted", ("/v1/session", {"action": "principle", "mode": "full"}) in state["posts"])
+
+    # Main, review, and decision models use the same searchable cards.
+    def settings():
+        page.fill("#composer", "/settings")
+        page.click("#btnSend")
+        page.locator("#sessionPickerTitle", has_text="Session settings").wait_for()
+
+    page.click("#chipModel")
+    picker = page.locator("#sessionPicker")
+    options = page.locator("#sessionPickerOptions")
+    search = page.locator("#sessionPickerSearch")
+    search.wait_for()
+    check("main model picker has search focus", search.evaluate("(el) => el === document.activeElement"))
+    search.fill("mini")
+    check("model search filters cards", options.locator("button:visible").count() == 1)
+    search.fill("")
+    page.keyboard.press("Escape")
+    picker.wait_for(state="hidden", timeout=3000)
+    check("Escape closes the model picker", picker.is_hidden())
+    settings()
+    options.get_by_role("button", name="Review model Follow main model").click()
+    check("review model initially follows main", options.locator('button[aria-current="true"]').inner_text().startswith("Follow main model"))
+    options.get_by_role("button", name="demo-mini").click()
+    page.locator("#hint", has_text="Review model set to demo-mini").wait_for()
+    settings()
+    options.get_by_role("button", name="Review model demo-mini").click()
+    check("review choice is read back from the server", options.locator('button[aria-current="true"]').get_attribute("data-value") == "demo-mini")
+    picker.get_by_role("button", name="Back").click()
+    options.get_by_role("button", name="Decision model Fast (default)").click()
+    search.fill("careful")
+    options.get_by_role("button", name="Careful review").click()
+    page.locator("#hint", has_text="Decision model set to Careful review").wait_for()
+    settings()
+    options.get_by_role("button", name="Decision model Careful review").click()
+    check("decision choice is read back from the server", options.locator('button[aria-current="true"]').get_attribute("data-value") == "Careful review")
+    options.get_by_role("button", name="Use configured default").click()
+    page.locator("#hint", has_text="Decision model set to Use configured default").wait_for()
+    check("reset sends an empty decision model", state["preferences"]["decisionModel"] == "")
+    check("session model settings keep the main model", page.inner_text("#chipModelV") == "demo-pro")
 
     # Mobile zoom: focusing the composer must not change the visual viewport scale.
     scale0 = page.evaluate("window.visualViewport ? visualViewport.scale : 1")

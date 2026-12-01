@@ -447,7 +447,7 @@ aside h2, .settings h2 {
 .chip.static { cursor: default; }
 #hint { font-size: 12px; }
 
-/* Popover picker for chips (model / thinking / mode). */
+/* Popover picker for thinking, flow, and saved sessions. */
 #picker {
   position: absolute;
   left: 8px;
@@ -464,14 +464,31 @@ aside h2, .settings h2 {
   padding: 4px;
 }
 #picker .ptitle { font-size: 11px; color: var(--muted); padding: 6px 10px; text-transform: uppercase; }
-#picker button {
+#picker button, #sessionPickerOptions button {
   display: flex; width: 100%; text-align: left; border: 0; background: transparent;
   border-radius: 8px; padding: 8px 10px; gap: 8px; justify-content: space-between; font-size: 14px;
 }
-#picker button:hover, #picker button[aria-selected="true"] { background: var(--panel-2); }
-#picker button span, .slash-item .desc { min-width: 0; overflow-wrap: anywhere; }
-#picker button .sub { color: var(--muted); font-size: 12px; }
-#picker button.cur::after { content: "✓"; color: var(--ok); }
+#picker button:hover, #picker button[aria-selected="true"],
+#sessionPickerOptions button:hover, #sessionPickerOptions button[aria-current="true"] { background: var(--panel-2); }
+#picker button span, #sessionPickerOptions button span, .slash-item .desc { min-width: 0; overflow-wrap: anywhere; }
+#picker button .sub, #sessionPickerOptions .sub { color: var(--muted); font-size: 12px; }
+#picker button.cur::after, #sessionPickerOptions button[aria-current="true"]::after { content: "✓"; color: var(--ok); }
+#sessionPicker {
+  width: min(440px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 16px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: auto;
+}
+#sessionPicker:modal { overscroll-behavior: contain; }
+#sessionPicker::backdrop { background: rgba(0, 0, 0, .5); overflow: hidden; overscroll-behavior: contain; }
+#sessionPickerTitle { font-size: 17px; margin: 0 0 10px; }
+#sessionPickerSearch { width: 100%; font-size: 16px; margin-bottom: 6px; }
+#sessionPickerOptions { max-height: min(45dvh, 320px); overflow: auto; }
+#sessionPickerActions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 /* Slash command menu (listbox; focus stays in composer) */
 #slashMenu {
   position: absolute;
@@ -682,6 +699,15 @@ body.drawer-open .drawer-backdrop { display: block; }
     </div>
   </div>
 </div>
+<dialog id="sessionPicker" aria-labelledby="sessionPickerTitle">
+  <h1 id="sessionPickerTitle"></h1>
+  <input id="sessionPickerSearch" type="search" aria-label="Search models" placeholder="Search models" autocomplete="off" autofocus />
+  <div id="sessionPickerOptions"></div>
+  <div id="sessionPickerActions">
+    <button type="button" id="sessionPickerBack" hidden>Back</button>
+    <form method="dialog"><button type="submit">Close</button></form>
+  </div>
+</dialog>
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -970,7 +996,7 @@ body.drawer-open .drawer-backdrop { display: block; }
     { name: "principle", description: "off | auto | lite | full" },
     { name: "tasks", description: "recorded tool tasks" },
     { name: "agents", description: "delegated task states" },
-    { name: "settings", description: "show or set session settings" },
+    { name: "settings", description: "edit models and runtime settings" },
     { name: "compact", description: "summarize older context now" },
     { name: "status", description: "session and connection status" },
     { name: "pwd", description: "workspace and session id" },
@@ -1960,6 +1986,7 @@ async function ensurePrimarySelected() {
 
   function clearBoundSessionView(reason) {
     closeEvents();
+    closeSessionPicker();
     state.historyLoadedFor = null;
     state.historyToken++;
     state.session = null;
@@ -2068,6 +2095,7 @@ function startAgentsPoll() {
     closeEvents();
     closeSlashMenu();
     closePicker();
+    closeSessionPicker();
     closeSessionsDrawer();
     setConnected(false);
     endTurn();
@@ -2088,6 +2116,7 @@ function startAgentsPoll() {
   async function selectAgent(id) {
     const seq = ++state.switchSeq;
     try {
+      closeSessionPicker();
       closeEvents();
       state.historyLoadedFor = null;
       state.historyToken++;
@@ -2118,7 +2147,130 @@ function startAgentsPoll() {
     }
   }
 
-  /* —— Chip pickers: model / thinking / flow (TUI /model, ctrl+t cycle, /principle) —— */
+  /* —— Shared model cards for /model and /settings —— */
+  function closeSessionPicker() {
+    const dialog = $("sessionPicker");
+    if (dialog.open) dialog.close();
+  }
+
+  function showSessionPicker(title, options, choose, { searchable = true, back = null } = {}) {
+    const dialog = $("sessionPicker");
+    const search = $("sessionPickerSearch");
+    const list = $("sessionPickerOptions");
+    const backButton = $("sessionPickerBack");
+    closePicker();
+    closeSlashMenu();
+    $("sessionPickerTitle").textContent = title;
+    search.hidden = !searchable;
+    search.value = "";
+    backButton.hidden = !back;
+    backButton.onclick = back;
+    const buttons = options.map((option) => {
+      const button = mk("button");
+      button.type = "button";
+      button.dataset.value = option.value;
+      if (option.cur) button.setAttribute("aria-current", "true");
+      const label = mk("span", "", option.label);
+      if (option.sub) label.appendChild(mk("span", "sub", "  " + option.sub));
+      button.appendChild(label);
+      button.onclick = () => choose(option);
+      return button;
+    });
+    const empty = mk("div", "slash-empty", "No matching models");
+    list.replaceChildren(...buttons, empty);
+    const filter = () => {
+      const query = search.value.trim().toLowerCase();
+      buttons.forEach((button, index) => {
+        const { label, sub } = options[index];
+        button.hidden = !`${label} ${sub || ""}`.toLowerCase().includes(query);
+      });
+      empty.hidden = buttons.some((button) => !button.hidden);
+    };
+    search.oninput = filter;
+    filter();
+    if (!dialog.open) dialog.showModal();
+    if (searchable) search.focus();
+    else if (buttons.length) buttons[0].focus();
+  }
+
+  function sessionPickerTarget() {
+    if (!hasBoundSession()) throw new Error("No active session");
+    const { base, primaryId, switchSeq } = state;
+    return () => hasBoundSession() && state.base === base && state.primaryId === primaryId && state.switchSeq === switchSeq;
+  }
+
+  function chatModelOptions(models, current) {
+    return models.map((m) => ({ value: m.id, label: m.id, sub: [m.provider, m.name].filter(Boolean).join(" · "), cur: m.id === current }));
+  }
+
+  async function openMainModelPicker() {
+    const current = sessionPickerTarget();
+    const data = await api("/v1/models");
+    if (!current()) return;
+    state.models = data.models || [];
+    renderChips();
+    showSessionPicker("Model", chatModelOptions(state.models, state.session.model), ({ value }) => {
+      closeSessionPicker();
+      if (current()) applyPick("model", value);
+    });
+  }
+
+  async function openSessionSettings() {
+    const current = sessionPickerTarget();
+    const [settings, catalog] = await Promise.all([
+      api("/v1/session", { method: "POST", body: JSON.stringify({ action: "settings" }) }),
+      api("/v1/models").catch(() => ({ models: state.models })),
+    ]);
+    if (!current()) return;
+    const review = settings.reviewModel || "";
+    const decision = settings.decisionModel || "";
+    const main = state.session.model;
+    const names = settings.decisionModels || [];
+    const models = catalog.models || [];
+    const reviewSummary = review ? review + (models.some((model) => model.id === review) ? "" : " (using main model)") : "Follow main model";
+    const decisionSummary = settings.decisionModelsError || (decision
+      ? decision + (names.includes(decision) ? "" : " (unavailable)")
+      : (names.length ? names[0] + " (default)" : "No models configured"));
+    const showSettings = () => showSessionPicker("Session settings", [
+      { value: "delegate-parallel", label: "Delegate parallel", sub: String(settings.parallel) },
+      { value: "compaction-threshold", label: "Compaction threshold", sub: String(settings.compactionThreshold) },
+      { value: "reviewModel", label: "Review model", sub: reviewSummary },
+      { value: "decisionModel", label: "Decision model", sub: decisionSummary },
+    ], (option) => {
+      if (!current()) return closeSessionPicker();
+      if (option.value === "reviewModel") {
+        const choices = [{ value: "", label: "Follow main model", sub: main, cur: review === "" }, ...chatModelOptions(models, review)];
+        showSessionPicker(option.label, choices, (choice) => saveModel(option, choice), { back: showSettings });
+      } else if (option.value === "decisionModel") {
+        const choices = [{ value: "", label: "Use configured default", sub: names[0] || decisionSummary, cur: decision === "" }];
+        for (const name of names) choices.push({ value: name, label: name, cur: name === decision });
+        showSessionPicker(option.label, choices, (choice) => saveModel(option, choice), { back: showSettings });
+      } else {
+        closeSessionPicker();
+        $("composer").value = `/settings ${option.value} ${option.sub}`;
+        autosize();
+        $("composer").focus();
+      }
+    }, { searchable: false });
+    const saveModel = async (setting, choice) => {
+      closeSessionPicker();
+      if (!current()) return;
+      try {
+        const data = await api("/v1/session", {
+          method: "POST",
+          body: JSON.stringify({ action: "settings", [setting.value]: choice.value }),
+        });
+        if (!current()) return;
+        if (data[setting.value] !== choice.value) throw new Error("Daemon did not confirm the model setting");
+        setHint(`${setting.label} set to ${choice.label}`);
+      } catch (err) {
+        if (current()) setHint(String(err.message || err), true);
+      }
+    };
+    showSettings();
+  }
+
+  /* —— Chip pickers: thinking / flow (ctrl+t cycle, /principle) —— */
   function closePicker() { const p = $("picker"); p.hidden = true; p.innerHTML = ""; p.dataset.kind = ""; }
   function openPicker(kind) {
     const p = $("picker");
@@ -2128,10 +2280,7 @@ function startAgentsPoll() {
     p.dataset.kind = kind;
     const s = state.session || {};
     let title = "", options = [];
-    if (kind === "model") {
-      title = "Model";
-      options = state.models.map((m) => ({ value: m.id, label: m.id, sub: [m.provider, m.name].filter(Boolean).join(" · "), cur: m.id === s.model }));
-    } else if (kind === "thinking") {
+    if (kind === "thinking") {
       title = "Thinking level";
       const cur = effectiveThinking();
       options = thinkingLevels().map((l) => ({ value: l, label: l, cur: l === cur }));
@@ -2628,10 +2777,7 @@ function startAgentsPoll() {
       case "model": {
         try {
           if (!arg) {
-            await refreshModels();
-            const cur = state.session && state.session.model ? state.session.model : "(none)";
-            appendSystem("Current model: `" + cur + "`\nModels:\n" + (state.models.map((x) => "- `" + x.id + "`" + (x.name ? " " + x.name : "") + (x.thinking && x.thinking.length ? " · thinking " + x.thinking.join("/") : "")).join("\n") || "- (none)"));
-            openPicker("model");
+            await openMainModelPicker();
           } else {
             const parts = arg.split(/\s+/);
             const payload = { action: "model", model: parts[0] };
@@ -2681,8 +2827,7 @@ function startAgentsPoll() {
       case "settings": {
         try {
           if (!arg) {
-            const data = await api("/v1/session", { method: "POST", body: JSON.stringify({ action: "settings" }) });
-            appendSystem("Session settings: compaction threshold " + data.compactionThreshold + ", delegate parallel " + data.parallel + "\n(parallel=" + data.parallel + ")");
+            await openSessionSettings();
           } else {
             const parts = arg.split(/\s+/);
             const key = parts[0];
@@ -2778,7 +2923,7 @@ function startAgentsPoll() {
   $("btnSessions").onclick = toggleSessionsDrawer;
   $("btnCloseSessions").onclick = closeSessionsDrawer;
   $("drawerBackdrop").onclick = closeSessionsDrawer;
-  $("chipModel").onclick = () => openPicker("model");
+  $("chipModel").onclick = () => openMainModelPicker().catch(appendErrorFromPromise);
   $("chipThinking").onclick = () => openPicker("thinking");
   $("chipMode").onclick = () => openPicker("mode");
 
@@ -2825,6 +2970,7 @@ function startAgentsPoll() {
 
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape") return;
+    if ($("sessionPicker").open) return;
     if (!$("settingsDialog").hidden) { closeSettings(); return; }
     if (document.body.classList.contains("drawer-open")) { ev.preventDefault(); closeSessionsDrawer(); }
   });

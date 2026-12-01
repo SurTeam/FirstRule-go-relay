@@ -161,8 +161,11 @@ const server = createServer((req, res) => {
       if (body.action === 'continue' || body.action === 'compact') {
         return sendJSON(202, { ok: true, action: body.action, message: 'ok' });
       }
-      if (body.action === 'settings' && body.parallel == null && body.compactionThreshold == null) {
-        return sendJSON(200, { ok: true, action: 'settings', parallel: 2, compactionThreshold: 0.8 });
+      if (body.action === 'settings' && Object.keys(body).length === 1) {
+        return sendJSON(200, {
+          ok: true, action: 'settings', parallel: 2, compactionThreshold: 0.8,
+          reviewModel: '', decisionModel: '', decisionModels: ['Fast', 'Careful review'],
+        });
       }
       return sendJSON(200, { ok: true, ...body });
     });
@@ -350,6 +353,7 @@ function buildDOM() {
       getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attributes, k) ? this.attributes[k] : null; },
       removeAttribute(k) { delete this.attributes[k]; },
       appendChild(child) { child.parent = this; this.children.push(child); return child; },
+      replaceChildren(...children) { this.children = []; children.forEach((child) => this.appendChild(child)); },
       removeChild(child) { this.children = this.children.filter((c) => c !== child); return child; },
       querySelector(sel) {
         if (sel === '.body') return this.children.find((c) => c.className === 'body') || null;
@@ -386,6 +390,7 @@ function buildDOM() {
     'createModel', 'createMode', 'createHint', 'btnCreateCancel', 'btnCreateConfirm',
     'btnSettings', 'btnSettingsClose', 'settingsDialog', 'settingsHint', 'autoConnect',
     'btnStopTurn', 'picker', 'statusLine', 'activity', 'phaseTrack', 'chips', 'queue',
+    'sessionPicker', 'sessionPickerTitle', 'sessionPickerSearch', 'sessionPickerBack', 'sessionPickerOptions',
     'loading', 'chipModel', 'chipModelV', 'chipThinking', 'chipThinkingV', 'chipMode', 'chipModeV', 'chipUsage', 'chipUsageV',
   ];
   for (const id of ids) {
@@ -398,6 +403,10 @@ function buildDOM() {
   }
   byId.get('createDialog').hidden = true;
   byId.get('settingsDialog').hidden = true;
+  const sessionPicker = byId.get('sessionPicker');
+  sessionPicker.open = false;
+  sessionPicker.showModal = () => { sessionPicker.open = true; };
+  sessionPicker.close = () => { sessionPicker.open = false; };
   byId.get('picker').hidden = true;
   byId.get('loading').hidden = true;
   byId.get('createModel').innerHTML = '<option value="">default</option><option value="demo">demo</option>';
@@ -506,10 +515,11 @@ check(
   transcriptText(),
 );
 check('turn_done renders Summary, not agent text', /summary\|\|Summary · /.test(transcriptText()) && !/system\|[^\n]*pong:/.test(transcriptText()), transcriptText());
+const selectAgentSource = /async function selectAgent\(id\) \{[\s\S]*?\n  \}/.exec(script)?.[0] || '';
 check(
   'connect/select reopen SSE after bind',
   /ensurePrimarySelected\(\)[\s\S]{0,400}if \(bound\) openEvents\(\)/.test(script)
-    && /selectAgent[\s\S]{0,800}openEvents\(\)/.test(script)
+    && /await api\([\s\S]*openEvents\(\)/.test(selectAgentSource)
     && script.includes('Subscribe only after BindPrimary'),
 );
 check(
@@ -540,8 +550,17 @@ check('slash /tasks works', transcriptText().includes('bash'));
 
 $('composer').value = '/settings';
 await $('btnSend').onclick();
-await sleep(40);
-check('slash /settings works', transcriptText().includes('parallel=') && posted.sessions.some((s) => s.action === 'settings'));
+const sessionOption = (value) => $('sessionPickerOptions').children.find((el) => el.dataset.value === value);
+check('slash /settings opens session settings', $('sessionPicker').open && $('sessionPickerTitle').textContent === 'Session settings' && sessionOption('delegate-parallel'));
+sessionOption('reviewModel').onclick();
+check('review follows the main model by default', sessionOption('').getAttribute('aria-current') === 'true');
+await sessionOption('other').onclick();
+check('review selection updates session settings', posted.sessions.some((s) => s.action === 'settings' && s.reviewModel === 'other'));
+$('composer').value = '/settings';
+await $('btnSend').onclick();
+sessionOption('decisionModel').onclick();
+await sessionOption('Careful review').onclick();
+check('decision selection posts the configured name', posted.sessions.some((s) => s.action === 'settings' && s.decisionModel === 'Careful review'));
 
 $('composer').value = '/continue';
 await $('btnSend').onclick();
@@ -550,8 +569,8 @@ check('slash /continue works', posted.sessions.some((s) => s.action === 'continu
 
 $('composer').value = '/model';
 await $('btnSend').onclick();
-await sleep(40);
-check('slash /model lists', transcriptText().includes('Models:') && transcriptText().includes('demo'));
+check('slash /model opens the shared model cards', $('sessionPicker').open && $('sessionPickerTitle').textContent === 'Model' && sessionOption('demo'));
+$('sessionPicker').close();
 
 $('composer').value = '/compact';
 await $('btnSend').onclick();
