@@ -269,10 +269,11 @@ aside h2, .settings h2 {
   padding: 2px 10px;
   color: #d0d0d0;
 }
-.msg.system .meta, .msg.think .meta, .msg.tool .head { cursor: pointer; user-select: none; }
+.msg.system .meta, .msg.error .meta, .msg.think .meta, .msg.tool .head { cursor: pointer; user-select: none; }
+.msg.system button.meta, .msg.error button.meta { min-height: 24px; width: 100%; border: 0; padding: 0; background: transparent; }
 .msg.error .meta { color: var(--err-text); }
 .msg.error .body { border-left-color: var(--err-text); color: var(--err-text); }
-.msg.system.folded .body { max-height: 6.2em; overflow: hidden; }
+.msg.folded .body { display: none; }
 /* Scroll performance: each card is an isolated layout/paint island.
    content-visibility:auto was measured slower here (cards re-measured while
    scrolling during streaming), see relay/test/web-scroll-bench.py. */
@@ -968,6 +969,7 @@ body.drawer-open .drawer-backdrop { display: block; }
     historyLoadedFor: null,
     historyToken: 0,
     switchSeq: 0,
+    sessionRequest: 0,
     liveQueue: null,
     loading: false,
     slashCursor: 0,
@@ -979,6 +981,7 @@ body.drawer-open .drawer-backdrop { display: block; }
     activity: "",
     pendingUserText: "",
     pendingQueue: [],
+    queueRequest: 0,
     pathMatches: [],
     pathCursor: 0,
     totals: { cost: 0, input: 0, output: 0, cacheRead: 0 },
@@ -1003,7 +1006,6 @@ body.drawer-open .drawer-backdrop { display: block; }
   ];
 
   const narrowMq = window.matchMedia("(max-width: 899px)");
-  const SYSTEM_FOLD_LINES = 4;      // tui.go systemCardFoldLines
   const TOOL_INPUT_MAX = 5;         // toolCardInputMaxLines
   const TOOL_OUTPUT_MAX = 10;       // toolCardOutputMaxLines
   const TOOL_REVEAL_STEP = 20;      // toolCardRevealStep
@@ -1062,7 +1064,9 @@ body.drawer-open .drawer-backdrop { display: block; }
     const el = mk("div", "msg " + kind);
     el.dataset.kind = kind;
     el.dataset.text = text || "";
-    const meta = mk("div", "meta", title || "");
+    const foldable = kind === "system" || kind === "error";
+    const meta = mk(foldable ? "button" : "div", "meta", title || "");
+    if (foldable) meta.type = "button";
     el._meta = meta;
     el.appendChild(meta);
     const body = mk("div", "body");
@@ -1085,7 +1089,7 @@ body.drawer-open .drawer-backdrop { display: block; }
       body.className = "body";
       body.textContent = text;
     }
-    if (kind === "system") applySystemFold(el);
+    if (kind === "system" || kind === "error") applySystemFold(el);
   }
 
   function setCardText(el, text, now) {
@@ -1116,20 +1120,14 @@ function appendCardText(el, text) {
     return delta;
   }
 
-  // System notices longer than 4 lines fold with "▸", like the TUI.
   function applySystemFold(el) {
-    const lines = String(el.dataset.text || "").split("\n").length;
-    const fold = lines > SYSTEM_FOLD_LINES;
     const open = el.dataset.open === "1";
-    el._meta.textContent = (fold ? (open ? "▾ " : "▸ ") : "") + "FirstRule [System]";
-    el.className = "msg system" + (fold && !open ? " folded" : "");
-    if (el._more) { el.removeChild && el.removeChild(el._more); el._more = null; }
-    if (fold && !open) {
-      el._more = mk("div", "more", "… +" + (lines - SYSTEM_FOLD_LINES) + " more lines · tap to expand");
-      el._more.onclick = () => toggleSystem(el);
-      el.appendChild(el._more);
-    }
-    el._meta.onclick = fold ? () => toggleSystem(el) : null;
+    const kind = el.dataset.kind;
+    const title = kind === "error" ? "Error" : "FirstRule [System]";
+    el._meta.textContent = (open ? "▾ " : "▸ ") + title;
+    el._meta.setAttribute("aria-expanded", String(open));
+    el.classList.toggle("folded", !open);
+    el._meta.onclick = () => toggleSystem(el);
   }
   function toggleSystem(el) { el.dataset.open = el.dataset.open === "1" ? "" : "1"; applySystemFold(el); }
 
@@ -1141,7 +1139,7 @@ function appendCardText(el, text) {
     const t = String(text || "");
     return t.startsWith("[FirstRule workflow snapshot]") || t.startsWith("[shell side-effect review]");
   }
-  function appendSystem(text) { return appendCard("system", text, "FirstRule [System]"); }
+  function appendSystem(text) { return appendCard("system", text.startsWith("Background job #") ? text.split("\nOutput:\n", 1)[0] : text, "FirstRule [System]"); }
   function appendError(text) { return appendCard("error", text, "Error"); }
   function appendThinking(text, collapsed) {
     const el = appendCard("think", text, "");
@@ -1239,7 +1237,7 @@ function appendCardText(el, text) {
     const out = String(t.output || "").trim();
     if (!out) return t.status === "running" ? "running…" : "";
     if (firstLine(t.output).startsWith("[batch ")) return "↳ " + firstLine(t.output);
-    if (t.status === "error" || t.status === "rejected" || t.status === "aborted") return "↳ " + firstLine(out);
+    if (t.status === "error" || t.status === "rejected" || t.status === "aborted") return "↳ Show details";
     const lines = out.split("\n").length;
     if (t.cached) return "↳ " + lines + " lines loaded";
     return lines === 1 ? "↳ 1 line returned" : "↳ " + lines + " lines returned";
@@ -1457,6 +1455,8 @@ function finishAssistantStreams() {
     box.innerHTML = "";
     const wf = state.session && state.session.workflow;
     if (!wf || !wf.phases || !wf.phases.length) return;
+    const shape = wf.taskShape === "multi_stage" ? "Multi-stage" : wf.taskShape === "single" ? "Single task" : "";
+    if (shape) box.appendChild(mk("span", "phase task-shape", shape));
     if (wf.principles > 1) {
       const n = Math.max(1, Math.min(Number(wf.principle) || 1, wf.principles));
       const mark = mk("span", "phase", n + "/" + wf.principles);
@@ -1531,6 +1531,9 @@ function finishAssistantStreams() {
   /* —— Agent event stream (same event names as the TUI Hub) —— */
   function handleAgentEvent(type, data) {
     switch (type) {
+      case "queue_changed":
+        refreshQueue().catch(() => {});
+        break;
       case "user_message": {
         finishAssistantStreams();
         beginTurn();
@@ -1749,6 +1752,7 @@ state.stream.think = liveThink;
     state.liveQueue = null;
     setLoading(false);
     syncComposerEnabled();
+    refreshQueue().catch(() => {});
     for (const [type, data] of q) handleAgentEvent(type, data);
   }
 
@@ -1779,7 +1783,7 @@ state.stream.think = liveThink;
     });
     [
       "user_message", "text_delta", "reasoning_delta", "reasoning_end", "system_notice",
-      "tool_preparing", "tool_start", "tool_done", "stream_done", "turn_done", "agent_error",
+      "tool_preparing", "tool_start", "tool_done", "stream_done", "turn_done", "agent_error", "queue_changed",
     ].forEach((t) => es.addEventListener(t, on(t)));
     es.onmessage = (ev) => {
       let data = {};
@@ -1918,10 +1922,17 @@ async function ensurePrimarySelected() {
   }
 
   async function refreshSession() {
+    const { base, primaryId, switchSeq } = state;
+    if (!primaryId) return;
+    const request = ++state.sessionRequest;
+    const current = () => request === state.sessionRequest && base === state.base
+      && primaryId === state.primaryId && switchSeq === state.switchSeq;
     try {
-      const s = await api("/v1/session");
-      state.session = s && s.id ? s : null;
+      const s = await api("/v1/session", { cache: "no-store" });
+      if (!current() || (s && s.id !== primaryId)) return;
+      state.session = s;
     } catch (err) {
+      if (!current()) return;
       if (err && err.status === 503) state.session = null;
       else throw err;
     }
@@ -2004,10 +2015,15 @@ async function ensurePrimarySelected() {
       setPendingQueue([]);
       return;
     }
+    const { base, primaryId, switchSeq } = state;
+    const request = ++state.queueRequest;
+    const current = () => request === state.queueRequest && base === state.base
+      && primaryId === state.primaryId && switchSeq === state.switchSeq;
     try {
-      const data = await api("/v1/queue");
-      setPendingQueue((data && data.pending) || []);
+      const data = await api("/v1/queue", { cache: "no-store" });
+      if (current()) setPendingQueue((data && data.pending) || []);
     } catch (err) {
+      if (!current()) return;
       if (err && err.status === 503) setPendingQueue([]);
       else throw err;
     }
@@ -2015,10 +2031,15 @@ async function ensurePrimarySelected() {
 
 function startAgentsPoll() {
     stopAgentsPoll();
+    let refreshingSession = false;
     const tick = () => {
       if (!state.connected) return;
       // Pause while the tab is hidden to avoid burning battery on idle polls.
       if (typeof document !== "undefined" && document.hidden) return;
+      if (!refreshingSession && hasBoundSession()) {
+        refreshingSession = true;
+        refreshSession().catch(() => {}).finally(() => { refreshingSession = false; });
+      }
       refreshAgents()
         .then(syncComposerEnabled)
         .catch(() => {});
@@ -2114,6 +2135,8 @@ function startAgentsPoll() {
 
   async function selectAgent(id) {
     const seq = ++state.switchSeq;
+    state.session = null;
+    updateSessionLabel();
     try {
       closeSessionPicker();
       closeEvents();
@@ -2632,16 +2655,18 @@ function startAgentsPoll() {
 
   async function recallQueuedMessage() {
     if (!hasBoundSession() || $("composer").value.trim() !== "") return;
+    const current = sessionPickerTarget();
     try {
       const data = await api("/v1/queue", { method: "DELETE", body: "{}" });
-      if (data && Array.isArray(data.pending)) setPendingQueue(data.pending);
+      if (!current()) return;
+      refreshQueue().catch(() => {});
       if (!(data && data.ok)) return;
       $("composer").value = data.text || "";
       autosize();
       updateSlashFromComposer();
       $("composer").focus();
     } catch (err) {
-      appendError("queue recall: " + String(err.message || err));
+      if (current()) appendError("queue recall: " + String(err.message || err));
     }
   }
 

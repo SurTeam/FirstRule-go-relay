@@ -96,6 +96,7 @@ def scripted_turn(text):
 def history_payload():
     return {"id": state["primary"], "messages": [
         {"role": "user", "text": "hello **history**"},
+        {"role": "system", "text": "Background job #1 finished with status success.\nOutput:\nprivate fixture output"},
         {"role": "assistant", "text": "restored *reply*"},
     ], "tasks": []}
 
@@ -150,8 +151,10 @@ class H(BaseHTTPRequestHandler):
             return self.send_json(200, {
                 "id": state["primary"], "workspace": "/home/demo/proj", "model": state["model"],
                 "thinking": state["thinking"], "mode": state["mode"], "status": "idle", "state": "idle", "busy": False,
-                "workflow": {"phases": ["define", "synthesize", "execute"], "current": "synthesize", "index": 1, "complete": False, "blocked": False},
+                "workflow": state["workflow"] if state["primary"] == "sess-1" else None,
             })
+        if p == "/v1/queue":
+            return self.send_json(200, {"pending": state["pending"]})
         if p == "/v1/models":
             return self.send_json(200, {"models": MODELS})
         if p == "/v1/history":
@@ -247,6 +250,7 @@ def check_chat_bottom(page, viewport_height):
 def run(page, base, label, mobile, shots):
     state.update(primary="", model="demo-pro", thinking="", mode="lite", attached=True, extra_agents=[], closed="",
                  preferences={"reviewModel": "", "decisionModel": ""})
+    state.update(workflow={"taskShape": "single", "phases": ["define", "synthesize", "execute"], "index": 1}, pending=[])
     print(f"[{label}]")
     page.goto(base + "/web/")
     # First visit: settings page opens instead of a top-bar token row.
@@ -274,6 +278,35 @@ def run(page, base, label, mobile, shots):
     check("flow chip", page.inner_text("#chipModeV") == "lite")
     check("workflow phase track", page.locator("#phaseTrack .phase.cur", has_text="synthesize").count() == 1
           and page.locator('#phaseTrack .phase.done[title="define"]', has_text="✓def").count() == 1)
+    check("initial task type", page.inner_text("#phaseTrack .task-shape") == "Single task")
+    state["workflow"].update(taskShape="multi_stage", index=2)
+    page.locator("#phaseTrack .phase.cur", has_text="execute").wait_for(timeout=6000)
+    check("workflow updates without turn completion", page.inner_text("#phaseTrack .task-shape") == "Multi-stage")
+    notice = page.locator("#transcript .msg").nth(1)
+    check("historical system card is ordered and folded", notice.locator(".meta").get_attribute("aria-expanded") == "false")
+    notice.locator(".meta").click()
+    check("job notice excludes output", "private fixture output" not in notice.inner_text())
+    state["pending"] = ["queued from terminal"]
+    broadcast("queue_changed", {})
+    page.locator("#queue .q-item", has_text="queued from terminal").wait_for(timeout=5000)
+    state["pending"] = []
+    broadcast("queue_changed", {})
+    page.locator("#queue .q-item").wait_for(state="detached", timeout=5000)
+    broadcast("system_notice", {"text": "live system fixture"})
+    live_notice = page.locator(".msg.system[data-text='live system fixture']")
+    live_notice.wait_for()
+    check("live system notice defaults to folded", live_notice.locator(".body").is_hidden())
+    for name, output in [("bash", "shell rejected: fixture"), ("principle_checkpoint", "checkpoint rejected: fixture")]:
+        broadcast("tool_done", {"task": {"id": name + "-rejected", "name": name, "status": "rejected", "output": output}})
+        card = page.locator(".msg.tool.st-rejected").last
+        page.wait_for_function("""name => [...document.querySelectorAll('.msg.tool.st-rejected')]
+            .some(card => card.dataset.text.toLowerCase().includes(name))""", arg=name.replace("_", " "))
+        check("rejection details folded", card.locator(".expanded").is_hidden() and output not in card.inner_text())
+    page.reload()
+    page.wait_for_function("document.querySelector('#statusText').textContent === 'live'")
+    page.locator("#transcript .msg.agent", has_text="restored reply").wait_for()
+    check("reconnect restores job notice once in place", page.locator(".msg.system").count() == 1
+          and page.locator("#transcript .msg").nth(1).get_attribute("data-kind") == "system")
     page.click("#chipThinking")
     check("thinking picker lists levels", page.locator("#picker button").all_inner_texts() == ["low", "medium", "high"],
           page.locator("#picker button").all_inner_texts())
@@ -404,6 +437,7 @@ def run(page, base, label, mobile, shots):
     page.fill("#composer", "/agents")
     page.keyboard.press("Escape")
     page.click("#btnSend")
+    page.locator(".msg.system", has=page.locator("td code", has_text="child-1")).locator(".meta").click()
     page.wait_for_selector("table.md-table td code:has-text('child-1')", timeout=3000)
     txt = page.inner_text("#transcript")
     check("no raw JSON in transcript", '{"' not in txt and '"status"' not in txt)
@@ -499,6 +533,26 @@ def run(page, base, label, mobile, shots):
     if shots:
         page.screenshot(path=str(pathlib.Path(shots) / f"{label}.png"))
         bash.screenshot(path=str(pathlib.Path(shots) / f"{label}-tool.png"))
+
+    if not mobile:
+        delayed = []
+        def hold_session(route):
+            if route.request.headers.get("x-firstrule-session") == "sess-1" and not delayed:
+                delayed.append(route)
+            else:
+                route.continue_()
+        page.route("**/v1/session", hold_session)
+        page.wait_for_timeout(2800)
+        check("old workflow request held", bool(delayed))
+        page.locator("#sessions .item .main").nth(1).click()
+        page.wait_for_function("document.querySelector('#sessionLabel').textContent.includes('sess-2')")
+        if delayed:
+            delayed[0].fulfill(json={"id": "sess-1", "workflow": state["workflow"]})
+        page.wait_for_timeout(200)
+        check("late workflow cannot overwrite switched session", page.locator("#phaseTrack .phase").count() == 0)
+        page.unroute("**/v1/session", hold_session)
+        page.locator("#sessions .item .main").first.click()
+        page.wait_for_function("document.querySelector('#sessionLabel').textContent.includes('sess-1')")
 
     # Reload: cached settings auto-connect, settings stay out of the way.
     page.reload()
