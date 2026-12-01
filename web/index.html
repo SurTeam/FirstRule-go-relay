@@ -94,7 +94,7 @@ input, textarea, select { min-height: var(--touch); }
   height: var(--vvh, 100dvh);
   max-width: 1400px;
   margin: 0 auto;
-  padding: max(6px, var(--safe-t)) max(6px, var(--safe-r)) 0 max(6px, var(--safe-l));
+  padding: max(6px, var(--safe-t)) max(6px, var(--safe-r)) max(6px, var(--safe-b)) max(6px, var(--safe-l));
   gap: 6px;
   overflow: hidden;
   min-height: 0;
@@ -155,7 +155,6 @@ aside, section {
   display: flex;
   flex-direction: column;
 }
-section#chat { border-bottom-left-radius: 0; border-bottom-right-radius: 0; border-bottom: 0; }
 aside { padding: 10px; gap: 8px; }
 aside h2, .settings h2 {
   margin: 0;
@@ -175,42 +174,44 @@ aside h2, .settings h2 {
   max-height: min(42dvh, 360px);
 }
 #sessions > * { flex: none; }
-.item {
-  text-align: left;
-  padding: 8px 10px;
-  min-height: var(--touch);
+#sessions .item {
+  padding-right: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-2);
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-  align-items: start;
+  gap: 4px;
+  align-items: center;
   width: 100%;
 }
-.item.active { background: #1e2a3d; border-color: #2f5a8f; }
-.item:focus { outline: none; }
-.item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.item .main {
+#sessions .item.active { background: #1e2a3d; border-color: #2f5a8f; }
+#sessions .item .main:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#sessions .item .main {
   min-width: 0;
+  padding: 4px 8px;
+  border: 0;
+  background: transparent;
+  line-height: 1.25;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   text-align: left;
 }
-.item .ws { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.item .id { font-family: var(--mono); font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
-.item .sub { color: var(--muted); font-size: 12px; margin-top: 2px; display: flex; gap: 6px; align-items: center; }
-.item .sub .dot { flex: none; }
-.item .sub .model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.item .close {
-  flex: none;
-  width: 32px;
-  min-height: 32px;
+#sessions .item .ws { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sessions .item .id { font-family: var(--mono); font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+#sessions .item .sub { color: var(--muted); font-size: 12px; display: flex; gap: 6px; align-items: center; }
+#sessions .item .sub .dot { flex: none; }
+#sessions .item .sub .model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sessions .item .close {
+  width: var(--touch);
   padding: 0;
   border-radius: 8px;
   background: transparent;
   border-color: transparent;
   color: var(--muted);
 }
-.item .close:hover, .item .close:focus-visible { color: var(--danger); border-color: var(--border); background: var(--panel-2); }
+#sessions .item .close:hover, #sessions .item .close:focus-visible { color: var(--danger); border-color: var(--border); background: var(--panel-2); }
 .side-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .side-actions button { flex: 1; }
 
@@ -363,7 +364,6 @@ aside h2, .settings h2 {
   position: relative;
   border-top: 1px solid var(--border);
   padding: 6px 8px;
-  padding-bottom: max(6px, var(--safe-b));
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 6px;
@@ -570,7 +570,6 @@ body.drawer-open .drawer-backdrop { display: block; }
 
 @media (max-width: 899px) {
   #app { gap: 4px; padding-left: max(4px, var(--safe-l)); padding-right: max(4px, var(--safe-r)); }
-  section#chat { border-left: 0; border-right: 0; border-radius: 0; }
   #transcript { padding: 10px 8px; gap: 8px; }
   .msg.user { max-width: 88%; }
   aside#sidebar {
@@ -596,7 +595,7 @@ body.drawer-open .drawer-backdrop { display: block; }
   #btnSessions, #btnCloseSessions { display: none; }
   .drawer-backdrop { display: none !important; }
   #main { grid-template-columns: 280px minmax(0, 1fr); }
-  aside#sidebar { position: static; transform: none !important; width: auto; margin-bottom: 8px; }
+  aside#sidebar { position: static; transform: none !important; width: auto; }
   #slashMenu { right: auto; width: min(360px, calc(100% - 16px)); }
 }
 </style>

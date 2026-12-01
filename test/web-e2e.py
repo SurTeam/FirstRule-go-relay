@@ -234,6 +234,16 @@ def check(name, ok, detail=""):
         failures += 1
 
 
+def check_chat_bottom(page, viewport_height):
+    check("chat bottom corners and border fit inside the viewport", page.eval_on_selector("#chat", """(chat, height) => {
+        const style = getComputedStyle(chat);
+        return chat.getBoundingClientRect().bottom <= height - 4
+            && parseFloat(style.borderBottomWidth) > 0
+            && parseFloat(style.borderBottomLeftRadius) > 0
+            && parseFloat(style.borderBottomRightRadius) > 0;
+    }""", viewport_height))
+
+
 def run(page, base, label, mobile, shots):
     state.update(primary="", model="demo-pro", thinking="", mode="lite", attached=True, extra_agents=[], closed="",
                  preferences={"reviewModel": "", "decisionModel": ""})
@@ -403,6 +413,15 @@ def run(page, base, label, mobile, shots):
     oc = page.evaluate("(() => { const e = document.querySelector('#sessions .item.active'); const c = getComputedStyle(e); return [c.outlineStyle, c.outlineWidth, c.boxShadow]; })()")
     check("active session has no outline ring", oc[0] == "none" or oc[1] == "0px", oc)
 
+    check("compact session card contains the close button", act.evaluate("""card => {
+        const style = getComputedStyle(card);
+        const row = card.getBoundingClientRect();
+        const close = card.querySelector('.close').getBoundingClientRect();
+        return row.height <= 66 && parseFloat(style.borderRadius) > 0
+            && parseFloat(style.borderRightWidth) > 0 && close.right < row.right
+            && close.top > row.top && close.bottom < row.bottom;
+    }"""))
+
     # Create dialog: long directory list stays inside the viewport.
     if mobile:
         page.click("#btnSessions")
@@ -462,6 +481,7 @@ def run(page, base, label, mobile, shots):
         cb1 = page.locator(".composer-wrap").bounding_box()
         vh1 = page.viewport_size["height"] - 300
         check("keyboard: top bar stays, transcript shrinks", hy1 == hy0 and tr1 < tr - 250 and cb1["y"] + cb1["height"] <= vh1 + 2, (hy0, hy1, tr, tr1, cb1, vh1))
+        check_chat_bottom(page, vh1)
         check("keyboard: page not shifted", page.evaluate("scrollY") == 0)
         sb = page.locator("#btnSend").bounding_box()
         check("keyboard: send button visible above keyboard", sb is not None and sb["y"] >= 0 and sb["y"] + sb["height"] <= vh1 + 2, (sb, vh1))
@@ -474,6 +494,7 @@ def run(page, base, label, mobile, shots):
         page.evaluate("""() => { document.documentElement.style.setProperty('--vvh', innerHeight + 'px'); }""")
     else:
         check("sidebar visible on desktop", page.locator("#sidebar").is_visible() and page.locator("#sessions .item.active").count() == 1)
+    check_chat_bottom(page, page.viewport_size["height"])
     check("page itself does not scroll", page.evaluate("document.scrollingElement.scrollHeight <= innerHeight + 1"))
     if shots:
         page.screenshot(path=str(pathlib.Path(shots) / f"{label}.png"))
